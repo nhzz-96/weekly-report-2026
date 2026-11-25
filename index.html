@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>周报指标汇总统计工具 · 本地版</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%232563eb'/%3E%3Cpath d='M15 50h34' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Crect x='18' y='34' width='7' height='13' rx='2' fill='%2393c5fd'/%3E%3Crect x='29' y='25' width='7' height='22' rx='2' fill='%23bfdbfe'/%3E%3Crect x='40' y='15' width='7' height='32' rx='2' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=20260606f">
+</head>
+<body class="app-layout home-layout">
+  <header class="topbar">
+    <div class="wrap">
+      <div class="brand">
+        <div class="logo">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5.5 2.8h8L18.5 8v13.2H5.5z"></path>
+            <path d="M13.5 2.8V8h5"></path>
+            <path d="M8.5 18v-3.4"></path>
+            <path d="M12 18v-6"></path>
+            <path d="M15.5 18v-8.4"></path>
+            <path d="M8.5 12.6l2-1.8 2 1.2 3-3.4"></path>
+            <path d="M13.2 8.6h2.3v2.3"></path>
+          </svg>
+        </div>
+        <div>周报指标汇总统计工具<small>2026 · 本地处理版</small></div>
+      </div>
+      <div class="topbar-actions">
+        <div class="privacy-badge"><span class="dot"></span> 数据仅在本地处理 · 不上传</div>
+        <a class="local-dl" href="pkg.bin" download="周报工具-本地版-代码与脚本.zip" title="下载网页代码 + 一键启动脚本 + 三个原始 Python 脚本">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M8 13h8M8 17h6"></path>
+          </svg>
+          <span>代码与脚本</span>
+        </a>
+        <a class="local-dl local-dl-exe" href="app.bin" download="周报工具-免安装版(Win7-10-11).zip" title="Windows 免安装版，含 32位/64位 两个 exe，兼容 Win7/10/11">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          <span>免安装 exe</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <span class="eyebrow"><span class="pulse"></span> 纯本地引擎 · 数据零上传</span>
+      <h1>选一个<span class="accent">处理版本</span>，开始生成周报指标</h1>
+      <p>选择对应版本，导入数据文件，其余交给浏览器本地引擎完成。</p>
+    </section>
+
+    <div class="wrap">
+      <div class="section-title"><i></i><span>两种处理版本</span><i></i></div>
+      <div class="version-grid">
+        <!-- 极简版 -->
+        <div class="version-card vc-lite">
+          <span class="badge recommend">推荐 · 最快</span>
+          <div class="vc-head">
+            <div class="vc-icon">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+            </div>
+            <div class="vc-titles">
+              <h3>极简版</h3>
+              <div class="sub">V5.0 极简版 · 仅多维汇聚表</div>
+            </div>
+          </div>
+          <ul>
+            <li>只生成 4G/5G 周报指标多维汇聚表</li>
+            <li>产物精简、内存占用低、速度最快</li>
+          </ul>
+          <button class="go" onclick="openWorkbench('lite')">进入极简版 <span aria-hidden="true">→</span></button>
+        </div>
+        <!-- 快速版 -->
+        <div class="version-card vc-fast">
+          <span class="badge fast">经典</span>
+          <div class="vc-head">
+            <div class="vc-icon">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path>
+                <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path>
+                <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"></path>
+                <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path>
+              </svg>
+            </div>
+            <div class="vc-titles">
+              <h3>快速版</h3>
+              <div class="sub">V5.0 快速版 · 含汇总表格</div>
+            </div>
+          </div>
+          <ul>
+            <li>多维汇聚表 + 数据业务/质差表</li>
+            <li>额外生成「已处理汇总 CSV」全套产物</li>
+          </ul>
+          <button class="go" onclick="openWorkbench('fast')">进入快速版 <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer>周报指标汇总统计工具 · 网页版本 &nbsp;|&nbsp; 数据处理全程在本地浏览器完成</footer>
+
+  <script>
+    // 免安装 exe 模式：本机页面存活期间定期上报心跳，关闭页面后本地服务自动退出。
+    if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      setInterval(function () {
+        fetch('/__ping', { cache: 'no-store' }).catch(function () {});
+      }, 2000);
+    }
+    function openWorkbench(version) {
+      window.location.href = 'workbench.html?v=' + encodeURIComponent(version);
+    }
+  </script>
+</body>
+</html>

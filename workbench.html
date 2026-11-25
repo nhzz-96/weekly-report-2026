@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>周报指标工作台 · 本地版</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%232563eb'/%3E%3Cpath d='M15 50h34' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Crect x='18' y='34' width='7' height='13' rx='2' fill='%2393c5fd'/%3E%3Crect x='29' y='25' width='7' height='22' rx='2' fill='%23bfdbfe'/%3E%3Crect x='40' y='15' width='7' height='32' rx='2' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=20260606f">
+</head>
+<body class="app-layout">
+  <header class="topbar">
+    <div class="wrap">
+      <div class="brand">
+        <div class="logo">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5.5 2.8h8L18.5 8v13.2H5.5z"></path>
+            <path d="M13.5 2.8V8h5"></path>
+            <path d="M8.5 18v-3.4"></path>
+            <path d="M12 18v-6"></path>
+            <path d="M15.5 18v-8.4"></path>
+            <path d="M8.5 12.6l2-1.8 2 1.2 3-3.4"></path>
+            <path d="M13.2 8.6h2.3v2.3"></path>
+          </svg>
+        </div>
+        <div>周报指标汇总统计工具<small id="versionLabel">工作台</small></div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-primary btn-sm top-start-btn" id="startBtn" disabled>
+          <span class="btn-spinner" aria-hidden="true"></span><span class="start-label">开始处理</span><span class="start-timer" id="elapsedTime"></span>
+        </button>
+        <a href="index.html" class="back-link">← 返回版本选择</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="workbench wrap">
+    <div class="wb-header">
+      <h1 id="wbTitle">处理工作台</h1>
+    </div>
+
+    <!-- 步骤1：导入文件 -->
+    <section class="panel">
+      <h2><span class="num">1</span> 导入数据文件 / 文件夹</h2>
+      <div class="dropzone" id="dropzone">
+        <div class="icon">📂</div>
+        <p>点击选择多个文件，或把文件 / 文件夹拖到这里</p>
+        <div class="hint">支持 .csv / .zip / .xlsx · 全部在本地读取，不会上传</div>
+      </div>
+      <input type="file" id="fileInput" multiple webkitdirectory directory style="display:none">
+      <input type="file" id="fileInputPlain" multiple accept=".csv,.zip,.xlsx" style="display:none">
+      <div class="file-summary" id="fileSummary">
+        <span class="file-summary-label">已识别的数据源：</span>
+        <div class="file-tags" id="fileTags"></div>
+      </div>
+    </section>
+
+    <!-- 步骤2：模式 -->
+    <section class="panel mode-row">
+      <h2><span class="num">2</span> 选择处理模式</h2>
+      <div class="mode-grid" id="modeGrid"></div>
+      <details class="adv-box" id="advBox" style="display:none;">
+        <summary>⚙️ 高级选项：手动勾选要处理的模块（全量版）</summary>
+        <div class="adv-checks">
+          <label><input type="checkbox" id="adv4g" checked> 4G PM&MR</label>
+          <label><input type="checkbox" id="adv5g" checked> 5G PM&MR</label>
+          <label><input type="checkbox" id="advdata" checked> 数据业务</label>
+          <label><input type="checkbox" id="advqc" checked> 质差小区</label>
+        </div>
+      </details>
+    </section>
+
+    <!-- 处理日志 -->
+    <section class="panel log-panel-wrap">
+      <h2>处理日志 <button class="btn btn-ghost btn-sm log-clear" id="clearBtn" title="下载日志到本地">⬇ 下载</button></h2>
+      <div class="log-panel" id="logPanel"><div class="log-line sys">等待开始…</div></div>
+    </section>
+
+    <!-- 结果（常驻） -->
+    <section class="panel result-panel" id="resultPanel">
+      <div class="result-head">
+        <h2><span class="result-check">✓</span> 处理结果 <span class="result-count" id="resultCount"></span></h2>
+        <button class="btn btn-primary btn-sm" id="downloadAllBtn">⬇ 下载全部</button>
+      </div>
+      <div class="result-list" id="resultList">
+        <div class="result-empty" id="resultEmpty">处理完成后，生成的文件会显示在这里</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/app.js?v=20260606f"></script>
+</body>
+</html>

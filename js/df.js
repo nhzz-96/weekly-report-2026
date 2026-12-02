@@ -384,6 +384,40 @@ function tableToCSVBuffer(t, cols) {
   return out.buffer;
 }
 
+/**
+ * 流式把 Table 编码为 CSV Blob（内存最友好版）。
+ * 与 tableToCSVBuffer 的差别：不把全部字节块合并成一个巨型 ArrayBuffer，
+ * 而是分批 new Blob(...) 落盘（浏览器会把大 Blob 溢写到磁盘，不占 JS 堆）。
+ * 产物内容与 tableToCSVBuffer 逐字节一致（同样带 BOM、\r\n 分隔、末行无尾随换行）。
+ * @param {object} t Table {cols, rows}
+ * @param {string[]} [cols] 可选列顺序
+ * @returns {Blob} text/csv;charset=utf-8
+ */
+function tableToCSVBlob(t, cols) {
+  const cs = cols || t.cols || [];
+  const enc = new TextEncoder();
+  const esc = v => { const s = v === null || v === undefined ? "" : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const CHUNK_ROWS = 5000;
+  const FLUSH_BYTES = 24 * 1024 * 1024;
+  const parts = [];
+  let pending = [], pendingBytes = 0;
+  const flush = () => { if (!pending.length) return; parts.push(new Blob(pending)); pending = []; pendingBytes = 0; };
+  const push = str => {
+    const b = enc.encode(str);
+    pending.push(b); pendingBytes += b.length;
+    if (pendingBytes >= FLUSH_BYTES) flush();
+  };
+  push("\ufeff" + cs.map(esc).join(","));
+  let buf = [], inBuf = 0;
+  for (let i = 0; i < t.rows.length; i++) {
+    buf.push("\r\n" + cs.map(c => esc(t.rows[i][c])).join(","));
+    if (++inBuf >= CHUNK_ROWS) { push(buf.join("")); buf = []; inBuf = 0; }
+  }
+  if (buf.length) push(buf.join(""));
+  flush();
+  return new Blob(parts, { type: "text/csv;charset=utf-8" });
+}
+
 /* ---------------- 文件读取（本地 File 对象） ---------------- */
 /** 读取单个 CSV/XLSX 文件为表 */
 async function readOneFile(file, usecols, log) {

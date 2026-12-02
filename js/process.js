@@ -219,7 +219,8 @@ async function mrCSVBuffers(files, log) {
 
 /**
  * 流式生成明细 CSV 的 ArrayBuffer：把 outChunks（UTF-8 字节块）合并为单个 ArrayBuffer。
- * outChunks 里每块已经是 encode 后的字节，这里只做一次线性拷贝，峰值≈最终文件体积。
+ * 注意：本函数会产生"块数组 + 合并结果"双份内存（约 2 倍文件体积）。
+ * 大文件请改用 createCSVBlobSink —— 4G+5G 同时跑时正是这里把 Worker 内存顶爆的。
  */
 function mergeCSVChunks(outChunks) {
   let total = 0;
@@ -228,6 +229,45 @@ function mergeCSVChunks(outChunks) {
   let off = 0;
   for (const b of outChunks) { out.set(b, off); off += b.length; }
   return out.buffer;
+}
+
+/**
+ * CSV 字节流 → Blob 的增量收集器（内存友好）。
+ * 每累积约 flushBytes 就调用一次 new Blob(parts) 落成 Blob 片段并清空临时数组：
+ * Blob 数据由浏览器托管（大块会溢写到磁盘），不占 JS 堆，因此不会像
+ * mergeCSVChunks 那样出现"块数组 + 合并 buffer"双份共存。
+ * 最终 finish() 返回的复合 Blob 可直接 URL.createObjectURL 下载，主线程也无需再复制。
+ * @param {number} [flushBytes=24MB] 触发落盘的字节阈值
+ */
+function createCSVBlobSink(flushBytes) {
+  const LIMIT = flushBytes || 24 * 1024 * 1024;
+  const enc = new TextEncoder();
+  const parts = [];        // 已落盘的 Blob 片段
+  let pending = [];        // 尚未落盘的 Uint8Array 小块
+  let pendingBytes = 0;
+  let total = 0;
+  const flush = () => {
+    if (!pending.length) return;
+    parts.push(new Blob(pending));
+    pending = [];
+    pendingBytes = 0;
+  };
+  return {
+    /** 追加一行（或一段）文本 */
+    push(str) {
+      const b = enc.encode(str);
+      pending.push(b);
+      pendingBytes += b.length;
+      total += b.length;
+      if (pendingBytes >= LIMIT) flush();
+    },
+    /** 生成最终 Blob（CSV MIME + BOM 已由调用方写入首行） */
+    finish() {
+      flush();
+      return new Blob(parts, { type: "text/csv;charset=utf-8" });
+    },
+    get size() { return total; },
+  };
 }
 
 /**
@@ -240,8 +280,9 @@ function mergeCSVChunks(outChunks) {
  */
 async function process4gMRStream(files, log, keepDetail) {
   const buffers = await mrCSVBuffers(files, log);
-  const enc = new TextEncoder();
-  const outChunks = [];
+  // 明细用 Blob 增量落盘：数据由浏览器托管（大块溢写磁盘），不进 JS 堆。
+  // 这样 4G 明细（约 635MB）跑完留在内存里的只是 Blob 句柄，再跑 5G 不会叠加峰值。
+  const sink = keepDetail ? createCSVBlobSink() : null;
   const agg = new Map(); // "地市|厂家" -> {q:干扰小区数, t:考核小区数}
   const required = ["模三干扰采样点数-MDT", "模三干扰采样点数-非MDT", "总采样点", "地市id(EG:12001)", "厂家"];
   const statCols = ["4G-MDO3干扰率_统计", "是否4G-MDO3干扰_统计"];
@@ -258,10 +299,7 @@ async function process4gMRStream(files, log, keepDetail) {
     cuIdx = cols.findIndex(c => /^cuuser\s*\/\s*ctuser$/i.test(String(c).trim()));
     if (cuIdx < 0) cuIdx = cols.findIndex(c => /cuuser|ctuser|用户类型/i.test(c));
     if (missing.length) log(`  ⚠ 4G-MR 缺少必要字段：${missing.join("、")}，干扰率列留空；仍导出原始明细 CSV`);
-    if (keepDetail) {
-      const hb = enc.encode("\ufeff" + header.join(",") + "," + statCols.join(",") + "\r\n");
-      outChunks.push(hb);
-    }
+    if (sink) sink.push("\ufeff" + header.join(",") + "," + statCols.join(",") + "\r\n");
   };
   const onRow = (fields, rawLine) => {
     rowCount++;
@@ -283,18 +321,18 @@ async function process4gMRStream(files, log, keepDetail) {
         a.t++;
       }
     }
-    if (keepDetail) {
-      const line = rawLine.replace(/\r?\n$/, "") + "," + esc(rate) + "," + esc(yesno) + "\r\n";
-      outChunks.push(enc.encode(line));
-    }
+    if (sink) sink.push(rawLine.replace(/\r?\n$/, "") + "," + esc(rate) + "," + esc(yesno) + "\r\n");
   };
   for (const ab of buffers) { streamCSVBuffer(ab, onHeader, onRow); }
+  // 显式释放原始解压数据（629MB 级）。虽然函数返回后理论上可被 GC，
+  // 但 4G→5G 连续处理时 GC 时机不确定，这里主动清空可让 5G 阶段少占一份。
+  buffers.length = 0;
   log(`  4G-MR 数据读取完成：${rowCount} 行 × ${cols ? cols.length : 0} 列（流式）`);
   const rows = [];
   for (const [k, a] of agg) { const [city, vendor] = k.split("|"); rows.push({ 地市: city, 厂家: vendor, 干扰小区数: a.q, 考核小区数: a.t }); }
   log(`  4G-MR聚合主表完成，共${rows.length}个组合`);
   const grouped = { cols: ["地市", "厂家", "干扰小区数", "考核小区数"], rows };
-  if (keepDetail && outChunks.length) grouped.detailBuffer = mergeCSVChunks(outChunks);
+  if (sink) grouped.detailBlob = sink.finish();
   return grouped;
 }
 
@@ -303,8 +341,8 @@ async function process4gMRStream(files, log, keepDetail) {
  */
 async function process5gMRStream(files, log, keepDetail) {
   const buffers = await mrCSVBuffers(files, log);
-  const enc = new TextEncoder();
-  const outChunks = [];
+  // 同 4G：明细走 Blob 增量落盘，避免与 4G 明细叠加占满 Worker 堆。
+  const sink = keepDetail ? createCSVBlobSink() : null;
   const agg = new Map();
   const required = ["MRO-MOD30干扰采样点数", "rsrp_n_mro总采样点", "用户类型ctcu", "地市", "厂家"];
   const statCols = ["5G-MDO30干扰率_统计", "是否5G-MDO30干扰_统计"];
@@ -317,7 +355,7 @@ async function process5gMRStream(files, log, keepDetail) {
     // 流式行是字段数组，必须存列索引（findColIdx）。
     for (const c of required) { const idx = findColIdx(cols, c); if (idx < 0) missing.push(c); else C[c] = idx; }
     if (missing.length) log(`  ⚠ 5G-MR 缺少必要字段：${missing.join("、")}，干扰率列留空；仍导出原始明细 CSV`);
-    if (keepDetail) outChunks.push(enc.encode("\ufeff" + header.join(",") + "," + statCols.join(",") + "\r\n"));
+    if (sink) sink.push("\ufeff" + header.join(",") + "," + statCols.join(",") + "\r\n");
   };
   const onRow = (fields, rawLine) => {
     rowCount++;
@@ -337,15 +375,16 @@ async function process5gMRStream(files, log, keepDetail) {
         a.t++;
       }
     }
-    if (keepDetail) outChunks.push(enc.encode(rawLine.replace(/\r?\n$/, "") + "," + esc(rate) + "," + esc(yesno) + "\r\n"));
+    if (sink) sink.push(rawLine.replace(/\r?\n$/, "") + "," + esc(rate) + "," + esc(yesno) + "\r\n");
   };
   for (const ab of buffers) { streamCSVBuffer(ab, onHeader, onRow); }
+  buffers.length = 0; // 同 4G：尽早释放原始解压数据
   log(`  5G-MR 数据读取完成：${rowCount} 行 × ${cols ? cols.length : 0} 列（流式）`);
   const rows = [];
   for (const [k, a] of agg) { const [city, vendor] = k.split("|"); rows.push({ 地市: city, 厂家: vendor, 干扰小区数: a.q, 考核小区数: a.t }); }
   log(`  5G-MR聚合主表完成，共${rows.length}个组合`);
   const grouped = { cols: ["地市", "厂家", "干扰小区数", "考核小区数"], rows };
-  if (keepDetail && outChunks.length) grouped.detailBuffer = mergeCSVChunks(outChunks);
+  if (sink) grouped.detailBlob = sink.finish();
   return grouped;
 }
 

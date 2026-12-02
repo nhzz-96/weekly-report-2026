@@ -31,7 +31,7 @@ async function runTask(cfg, emit) {
 
   log(`【任务开始】${new Date().toLocaleString("zh-CN")}`);
   // 引擎版本自报：一眼确认 Worker 实际加载的引擎版本，排查"改了不生效"的缓存问题
-  log(`[引擎版本] 20260606f（MR流式处理）`);
+  log(`[引擎版本] 20260606g（MR流式处理）`);
   log(`[扫描] 共载入 ${files.length} 个文件`);
   // 扫描结果
   for (const key of Object.keys(FILE_PATTERNS)) {
@@ -99,12 +99,12 @@ async function runTask(cfg, emit) {
   const mergeIntoMain = (mode === "all_full" || cfg.version === "full");
 
   // 组装 CSV 下载项：把内存中的中间/明细表导出，对齐原脚本的"已处理汇总.csv"产物。
-  // 采用流式编码 tableToCSVBuffer：分块转 UTF-8，避免"巨型字符串 + 巨型 buffer"双份共存，
-  // 使快速版/全量版的百万行明细汇总 CSV 也能完整产出，不再因内存峰值而跳过。
+  // 采用 Blob 增量落盘（tableToCSVBlob）：大 CSV 交给浏览器托管（可溢写磁盘），
+  // 不占 JS 堆。这是「4G 跑完再跑 5G」不再因内存叠加而中断的关键。
   function pushCSV(name, table) {
     if (isLite) return; // 极简版：不产出中间汇总 CSV（版本差异化）
     if (!table || !table.rows || !table.rows.length) return;
-    outputs.push({ name, buffer: tableToCSVBuffer(table) });
+    outputs.push({ name, blob: tableToCSVBlob(table) });
   }
   // 明细 CSV 与汇总 CSV 一视同仁：都走流式编码完整产出（对齐原脚本产物，不再跳过）。
   function pushDetailCSV(name, table) {
@@ -184,10 +184,10 @@ async function runTask(cfg, emit) {
           try { mr4 = await process4gMRStream(scan["4g_mr"], log, !isLite); log("  4G-MR数据处理完成（流式）"); }
           catch (e) { mr4 = null; log(`  ⚠ 4G-MR处理失败（${e && e.message ? e.message : e}），干扰列留空，主表仍生成`); }
         } else { log("  ⚠ 未找到4G-MR，干扰相关列将为空（主表仍生成）"); mr4 = null; }
-        // MR 明细 CSV：流式产出的是 detailBuffer（已编码的完整明细 CSV），直接落为一个产物；
-        // 非流式（旧路径/测试 mock）仍从 mr4.detail 走 pushDetailCSV，保持兼容。
-        if (mr4 && mr4.detailBuffer) {
-          if (!isLite) outputs.push({ name: `MR全网小区级指标表-4G_福建汇总_已处理_${stamp}.csv`, buffer: mr4.detailBuffer });
+        // MR 明细 CSV：流式产出的是 detailBlob（浏览器托管的 Blob，不占 JS 堆），
+        // 直接落为一个产物；非流式（旧路径/测试 mock）仍从 mr4.detail 走 pushDetailCSV。
+        if (mr4 && mr4.detailBlob) {
+          if (!isLite) outputs.push({ name: `MR全网小区级指标表-4G_福建汇总_已处理_${stamp}.csv`, blob: mr4.detailBlob });
         } else if (mr4) pushDetailCSV(`MR全网小区级指标表-4G_福建汇总_已处理_${stamp}.csv`, mr4.detail || mr4);
         const sheets = [["分地市统计", ["地市"]], ["分地市厂家统计", ["地市", "厂家"]], ["分厂家统计", ["厂家"]]].map(
           ([name, keys]) => ({ name, table: build4GSheet(pm, mr4, keys, name,
@@ -218,9 +218,9 @@ async function runTask(cfg, emit) {
           try { mr5 = await process5gMRStream(scan["5g_mr"], log, !isLite); log("  5G-MR数据处理完成（流式）"); }
           catch (e) { mr5 = null; log(`  ⚠ 5G-MR处理失败（${e && e.message ? e.message : e}），干扰列留空，主表仍生成`); }
         } else { log("  ⚠ 未找到5G-MR，干扰相关列将为空（主表仍生成）"); mr5 = null; }
-        // MR 明细 CSV：流式 detailBuffer 直接落产物；兼容旧路径 mr5.detail。
-        if (mr5 && mr5.detailBuffer) {
-          if (!isLite) outputs.push({ name: `MR全网小区级指标表-5G_福建汇总_已处理_${stamp}.csv`, buffer: mr5.detailBuffer });
+        // MR 明细 CSV：流式 detailBlob 直接落产物；兼容旧路径 mr5.detail。
+        if (mr5 && mr5.detailBlob) {
+          if (!isLite) outputs.push({ name: `MR全网小区级指标表-5G_福建汇总_已处理_${stamp}.csv`, blob: mr5.detailBlob });
         } else if (mr5) pushDetailCSV(`MR全网小区级指标表-5G_福建汇总_已处理_${stamp}.csv`, mr5.detail || mr5);
         const sheets = [["分地市统计", ["地市"]], ["分地市厂家统计", ["地市", "厂家"]], ["分厂家统计", ["厂家"]]].map(
           ([name, keys]) => ({ name, table: build5GSheet(pm, mr5, keys, name,

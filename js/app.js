@@ -231,8 +231,8 @@ if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
     addLog("[SYSTEM] 已在本地启动处理引擎", "sys");
 
     if (worker) worker.terminate();
-    // 缓存破坏：版本号变化强制重新拉取 Worker 及其 importScripts 引擎（?v=20260606f）
-    worker = new Worker("js/worker.js?v=20260606f");
+    // 缓存破坏：版本号变化强制重新拉取 Worker 及其 importScripts 引擎（?v=20260606g）
+    worker = new Worker("js/worker.js?v=20260606g");
     worker.onmessage = e => {
       const { type, payload } = e.data;
       if (type === "log") addLog(payload, classify(payload));
@@ -281,7 +281,9 @@ if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
     outputs.forEach((o, i) => {
       const item = document.createElement("div");
       item.className = "result-item";
-      const size = o.buffer && o.buffer.byteLength ? fmtSize(o.buffer.byteLength) : "";
+      // 产物有两种载体：blob（大 CSV，浏览器托管）与 buffer（xlsx，ArrayBuffer）
+      const size = o.blob ? fmtSize(o.blob.size)
+        : (o.buffer && o.buffer.byteLength ? fmtSize(o.buffer.byteLength) : "");
       const ext = (o.name.split(".").pop() || "").toUpperCase();
       const isCsv = ext === "CSV";
       const badgeCls = isCsv ? "ext-badge csv" : "ext-badge";
@@ -309,12 +311,14 @@ if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
     const ext = (o.name.split(".").pop() || "").toLowerCase();
     const mime = ext === "csv" ? "text/csv;charset=utf-8"
       : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    const blob = new Blob([o.buffer], { type: mime });
+    // blob 直接取用（不复制）；buffer 需要包一层 Blob
+    const blob = o.blob || new Blob([o.buffer], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = o.name;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    // 大文件给足释放时间，避免下载未完成就 revoke
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   downloadAllBtn.onclick = () => lastOutputs.forEach((o, i) => setTimeout(() => downloadOutput(o), i * 300));
 })();

@@ -31,7 +31,7 @@ async function runTask(cfg, emit) {
 
   log(`【任务开始】${new Date().toLocaleString("zh-CN")}`);
   // 引擎版本自报：一眼确认 Worker 实际加载的引擎版本，排查"改了不生效"的缓存问题
-  log(`[引擎版本] 20260606g（MR流式处理）`);
+  log(`[引擎版本] 20260606h（MR流式处理）`);
   log(`[扫描] 共载入 ${files.length} 个文件`);
   // 扫描结果
   for (const key of Object.keys(FILE_PATTERNS)) {

@@ -231,8 +231,8 @@ if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
     addLog("[SYSTEM] 已在本地启动处理引擎", "sys");
 
     if (worker) worker.terminate();
-    // 缓存破坏：版本号变化强制重新拉取 Worker 及其 importScripts 引擎（?v=20260606g）
-    worker = new Worker("js/worker.js?v=20260606g");
+    // 缓存破坏：版本号变化强制重新拉取 Worker 及其 importScripts 引擎（?v=20260606h）
+    worker = new Worker("js/worker.js?v=20260606h");
     worker.onmessage = e => {
       const { type, payload } = e.data;
       if (type === "log") addLog(payload, classify(payload));

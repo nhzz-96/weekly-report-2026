@@ -190,12 +190,8 @@ function detectCSVEnc(bytes) {
  * @returns 数据行数
  * 说明：rawLine 保留原始字段文本（含引号/逗号），便于调用方"透传 + 追加统计列"生成明细 CSV，避免重复转义。
  */
-function streamCSVBuffer(buf, onHeader, onRow) {
-  const bytes = new Uint8Array(buf);
-  const { enc, bom } = detectCSVEnc(bytes);
-  const decoder = new TextDecoder(enc);
-  const is16 = enc === "utf-16le" || enc === "utf-16be";
-  const CHUNK = 4 * 1024 * 1024;
+/** 供 streamCSVBuffer / streamCSVFromChunks 共用的行状态机（跨块保持状态） */
+function createCSVFeed(onHeader, onRow) {
   let field = "", row = [], inQuotes = false, first = true, rawBuf = "", rowCount = 0;
   const finish = () => {
     // 与 parseCSV 的 filter 一致：跳过完全空行
@@ -225,13 +221,78 @@ function streamCSVBuffer(buf, onHeader, onRow) {
       }
     }
   };
+  return {
+    feed,
+    /** 收尾：flush 解码器残留 + 最后一行（无换行结尾时） */
+    end() {
+      if (field !== "" || row.length) { row.push(field); finish(); }
+      return rowCount;
+    },
+    get rowCount() { return rowCount; },
+  };
+}
+
+/**
+ * 流式解析 CSV（ArrayBuffer 版本）——分块解码 + 跨块状态机，逐行回调。
+ * @param buf ArrayBuffer CSV 字节
+ * @param onHeader (cols:string[], rawLine:string)=>void 表头行回调；cols 已去 BOM/trim
+ * @param onRow (fields:string[], rawLine:string)=>void 每个数据行回调
+ * @returns 数据行数
+ */
+function streamCSVBuffer(buf, onHeader, onRow) {
+  const bytes = new Uint8Array(buf);
+  const { enc, bom } = detectCSVEnc(bytes);
+  const decoder = new TextDecoder(enc);
+  const CHUNK = 4 * 1024 * 1024;
+  const feed = createCSVFeed(onHeader, onRow);
   for (let off = bom; off < bytes.length; off += CHUNK) {
     const end = Math.min(off + CHUNK, bytes.length);
-    feed(decoder.decode(bytes.subarray(off, end), { stream: end < bytes.length }));
+    feed.feed(decoder.decode(bytes.subarray(off, end), { stream: end < bytes.length }));
   }
-  feed(decoder.decode());
-  if (field !== "" || row.length) { row.push(field); finish(); }
-  return rowCount;
+  feed.feed(decoder.decode());
+  return feed.end();
+}
+
+/**
+ * 流式解析 CSV（字节块流版本）——用于"边解压边解析"，避免把 GB 级解压结果整块驻留内存。
+ * 与 streamCSVBuffer 完全同一套状态机，结果一致；区别只是输入是异步字节块而非完整 buffer。
+ * 编码探测需要开头一段样本，因此会先预收至多 64KB 再决定解码器（BOM 也在此阶段处理）。
+ * @param chunkIter AsyncIterable<Uint8Array> 解压后的字节块流
+ * @param onHeader 同 streamCSVBuffer
+ * @param onRow 同 streamCSVBuffer
+ * @returns {Promise<number>} 数据行数
+ */
+async function streamCSVFromChunks(chunkIter, onHeader, onRow) {
+  const feed = createCSVFeed(onHeader, onRow);
+  const it = chunkIter[Symbol.asyncIterator]();
+  // 1) 预收样本用于编码探测（最多 64KB）
+  const probeBufs = [];
+  let probeLen = 0;
+  let done = false;
+  while (probeLen < 65536) {
+    const r = await it.next();
+    if (r.done) { done = true; break; }
+    const b = r.value;
+    probeBufs.push(b); probeLen += b.length;
+  }
+  const probe = new Uint8Array(probeLen);
+  let off = 0;
+  for (const b of probeBufs) { probe.set(b, off); off += b.length; }
+  probeBufs.length = 0;
+  const { enc, bom } = detectCSVEnc(probe);
+  const decoder = new TextDecoder(enc);
+  // 2) 逐块解码喂入状态机（跳过 BOM 字节）
+  if (bom && probeLen) feed.feed(decoder.decode(probe.subarray(bom), { stream: true }));
+  else if (probeLen) feed.feed(decoder.decode(probe, { stream: true }));
+  if (!done) {
+    for (;;) {
+      const r = await it.next();
+      if (r.done) break;
+      feed.feed(decoder.decode(r.value, { stream: true }));
+    }
+  }
+  feed.feed(decoder.decode());
+  return feed.end();
 }
 
 /* ---------------- CSV 解析 ---------------- */
@@ -416,6 +477,100 @@ function tableToCSVBlob(t, cols) {
   if (buf.length) push(buf.join(""));
   flush();
   return new Blob(parts, { type: "text/csv;charset=utf-8" });
+}
+
+/* ---------------- ZIP 流式解压（避免整块解压驻留内存） ---------------- */
+
+/**
+ * 浏览器是否支持"流式解压"链路。
+ * 依赖 DecompressionStream + Blob.stream()：Chrome 80+/Edge 80+、Firefox 113+、Safari 16.4+。
+ * 不支持时调用方回退到 JSZip 整块解压（结果一致，仅内存占用高）。
+ */
+function supportsZipStream() {
+  return typeof DecompressionStream === "function"
+    && typeof Blob === "function"
+    && typeof Blob.prototype.stream === "function";
+}
+
+/**
+ * 读取 ZIP 中央目录，列出其中的 CSV 条目（按名称排序，与 JSZip 路径顺序一致）。
+ * @param blob File/Blob 形式的 zip
+ * @returns {Promise<Array<{name:string, method:number, compSize:number, localOff:number}>>}
+ * @throws 非 ZIP / ZIP64 / 目录损坏
+ */
+async function listZipCSVEntries(blob) {
+  // EOCD 位于文件尾部，注释最长 64KB，因此最多回看 64KB+22
+  const tailLen = Math.min(blob.size, 65558 + 1024);
+  if (tailLen < 22) throw new Error("文件过小，不是有效的 ZIP");
+  const tail = new Uint8Array(await blob.slice(blob.size - tailLen).arrayBuffer());
+  const tv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+  let eocd = -1;
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (tv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("找不到 ZIP 中央目录（文件可能已损坏）");
+  const cdSize = tv.getUint32(eocd + 12, true);
+  const cdOff = tv.getUint32(eocd + 16, true);
+  if (cdOff === 0xffffffff || cdSize === 0xffffffff) throw new Error("暂不支持 ZIP64");
+
+  const cd = new Uint8Array(await blob.slice(cdOff, cdOff + cdSize).arrayBuffer());
+  const dv = new DataView(cd.buffer, cd.byteOffset, cd.byteLength);
+  const nameDec = new TextDecoder("utf-8");
+  const out = [];
+  let p = 0;
+  while (p + 46 <= cd.length) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break; // 中央目录条目签名
+    const method = dv.getUint16(p + 10, true);
+    const compSize = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const cmtLen = dv.getUint16(p + 32, true);
+    const localOff = dv.getUint32(p + 42, true);
+    const name = nameDec.decode(cd.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + cmtLen;
+    if (compSize === 0xffffffff || localOff === 0xffffffff) throw new Error("暂不支持 ZIP64");
+    if (name.endsWith("/") || !/\.csv$/i.test(name)) continue;
+    out.push({ name, method, compSize, localOff });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
+}
+
+/**
+ * 单个 ZIP 条目的解压字节流（边解压边产出，峰值仅解压窗口大小）。
+ * @param blob zip 文件
+ * @param ent listZipCSVEntries 返回的条目
+ * @returns {ReadableStream<Uint8Array>}
+ */
+async function zipEntryStream(blob, ent) {
+  // 本地文件头长度可变（文件名 + extra），需读出真实数据起点
+  const lh = new Uint8Array(await blob.slice(ent.localOff, ent.localOff + 30).arrayBuffer());
+  if (lh.length < 30) throw new Error("ZIP 本地文件头损坏");
+  const v = new DataView(lh.buffer, lh.byteOffset, lh.byteLength);
+  const start = ent.localOff + 30 + v.getUint16(26, true) + v.getUint16(28, true);
+  const raw = blob.slice(start, start + ent.compSize);
+  if (ent.method === 0) return raw.stream();                 // 存储（未压缩）
+  if (ent.method === 8) return raw.stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  throw new Error("不支持的 ZIP 压缩方式：" + ent.method);
+}
+
+/**
+ * 异步产出单个 ZIP 条目解压后的字节块。
+ * @param blob zip 文件
+ * @param ent 条目
+ * @returns {AsyncGenerator<Uint8Array>}
+ */
+async function* zipEntryChunks(blob, ent) {
+  const reader = (await zipEntryStream(blob, ent)).getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (value && value.length) yield value;
+    }
+  } finally {
+    try { reader.releaseLock(); } catch (e) { /* 已自动释放 */ }
+  }
 }
 
 /* ---------------- 文件读取（本地 File 对象） ---------------- */

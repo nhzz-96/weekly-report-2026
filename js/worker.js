@@ -5,13 +5,13 @@
 // 缓存破坏：版本号变更可强制 Worker 重新拉取引擎脚本（Worker 缓存最顽固，
 // 普通刷新常常清不掉，必须靠 URL 变化）。每次发布引擎改动时同步更新 BUILD_VER。
 importScripts(
-  "vendor/jszip.min.js?v=20260606g",
-  "vendor/exceljs.min.js?v=20260606g",
-  "constants.js?v=20260606g",
-  "df.js?v=20260606g",
-  "process.js?v=20260606g",
-  "export.js?v=20260606g",
-  "runner.js?v=20260606g"
+  "vendor/jszip.min.js?v=20260606h",
+  "vendor/exceljs.min.js?v=20260606h",
+  "constants.js?v=20260606h",
+  "df.js?v=20260606h",
+  "process.js?v=20260606h",
+  "export.js?v=20260606h",
+  "runner.js?v=20260606h"
 );
 
 self.onmessage = async function (e) {

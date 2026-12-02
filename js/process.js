@@ -218,6 +218,47 @@ async function mrCSVBuffers(files, log) {
 }
 
 /**
+ * 遍历 MR 文件内所有 CSV，**边解压边解析**，逐行回调（不把解压结果整块放进内存）。
+ * 这是 4G+5G 同时跑的关键优化：原先一份 MR 解压后 629MB 会全程驻留，
+ * 两份叠加直接顶爆 Worker；现在内存只跟"解压窗口"有关（几 MB 级），与文件大小无关。
+ * 浏览器不支持 DecompressionStream 时自动回退到 JSZip 整块解压，结果完全一致。
+ * @param files MR 文件数组（zip 或裸 csv）
+ * @param log 日志回调
+ * @param onHeader (cols, rawLine) => void
+ * @param onRow (fields, rawLine) => void
+ */
+async function forEachMRCSV(files, log, onHeader, onRow) {
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    log(`  读取MR原始数据：${i + 1}/${files.length}-${f.name}`);
+    const isZip = /\.zip$/i.test(f.name);
+    let streamed = false;
+    if (isZip && supportsZipStream()) {
+      let entries = null;
+      try {
+        entries = await listZipCSVEntries(f);
+      } catch (e) {
+        log(`  ⚠ 流式解压不可用（${e.message}），改用兼容模式`);
+      }
+      if (entries && entries.length) {
+        for (const ent of entries) {
+          // 每个 CSV 各自独立解析（表头由 onHeader 内部"只取首个"兜住）
+          await streamCSVFromChunks(zipEntryChunks(f, ent), onHeader, onRow);
+        }
+        streamed = true;
+      } else if (entries) {
+        log("  ⚠ ZIP 内未找到 CSV 文件");
+      }
+    }
+    if (streamed) continue;
+    // 回退路径：整块解压（内存占用高，仅用于老浏览器或异常 ZIP）
+    const bufs = isZip ? await mrCSVBuffers([f], () => {}) : [await f.arrayBuffer()];
+    for (const ab of bufs) streamCSVBuffer(ab, onHeader, onRow);
+    bufs.length = 0;
+  }
+}
+
+/**
  * 流式生成明细 CSV 的 ArrayBuffer：把 outChunks（UTF-8 字节块）合并为单个 ArrayBuffer。
  * 注意：本函数会产生"块数组 + 合并结果"双份内存（约 2 倍文件体积）。
  * 大文件请改用 createCSVBlobSink —— 4G+5G 同时跑时正是这里把 Worker 内存顶爆的。
@@ -279,7 +320,6 @@ function createCSVBlobSink(flushBytes) {
  * @param keepDetail 是否生成明细 CSV（极简版 false）
  */
 async function process4gMRStream(files, log, keepDetail) {
-  const buffers = await mrCSVBuffers(files, log);
   // 明细用 Blob 增量落盘：数据由浏览器托管（大块溢写磁盘），不进 JS 堆。
   // 这样 4G 明细（约 635MB）跑完留在内存里的只是 Blob 句柄，再跑 5G 不会叠加峰值。
   const sink = keepDetail ? createCSVBlobSink() : null;
@@ -323,10 +363,8 @@ async function process4gMRStream(files, log, keepDetail) {
     }
     if (sink) sink.push(rawLine.replace(/\r?\n$/, "") + "," + esc(rate) + "," + esc(yesno) + "\r\n");
   };
-  for (const ab of buffers) { streamCSVBuffer(ab, onHeader, onRow); }
-  // 显式释放原始解压数据（629MB 级）。虽然函数返回后理论上可被 GC，
-  // 但 4G→5G 连续处理时 GC 时机不确定，这里主动清空可让 5G 阶段少占一份。
-  buffers.length = 0;
+  // 边解压边解析：内存只跟解压窗口有关，不再把 629MB 解压结果整块驻留。
+  await forEachMRCSV(files, log, onHeader, onRow);
   log(`  4G-MR 数据读取完成：${rowCount} 行 × ${cols ? cols.length : 0} 列（流式）`);
   const rows = [];
   for (const [k, a] of agg) { const [city, vendor] = k.split("|"); rows.push({ 地市: city, 厂家: vendor, 干扰小区数: a.q, 考核小区数: a.t }); }
@@ -340,7 +378,6 @@ async function process4gMRStream(files, log, keepDetail) {
  * 5G-MR 流式处理：对齐 process5gMR，阈值 10%，只统计 CU 用户。
  */
 async function process5gMRStream(files, log, keepDetail) {
-  const buffers = await mrCSVBuffers(files, log);
   // 同 4G：明细走 Blob 增量落盘，避免与 4G 明细叠加占满 Worker 堆。
   const sink = keepDetail ? createCSVBlobSink() : null;
   const agg = new Map();
@@ -377,8 +414,7 @@ async function process5gMRStream(files, log, keepDetail) {
     }
     if (sink) sink.push(rawLine.replace(/\r?\n$/, "") + "," + esc(rate) + "," + esc(yesno) + "\r\n");
   };
-  for (const ab of buffers) { streamCSVBuffer(ab, onHeader, onRow); }
-  buffers.length = 0; // 同 4G：尽早释放原始解压数据
+  await forEachMRCSV(files, log, onHeader, onRow); // 同 4G：流式解压 + 流式解析
   log(`  5G-MR 数据读取完成：${rowCount} 行 × ${cols ? cols.length : 0} 列（流式）`);
   const rows = [];
   for (const [k, a] of agg) { const [city, vendor] = k.split("|"); rows.push({ 地市: city, 厂家: vendor, 干扰小区数: a.q, 考核小区数: a.t }); }
